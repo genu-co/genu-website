@@ -1,0 +1,127 @@
+# Publie un APK Genu IA signé (release « genu-apk-X.Y.Z » de genu-co/olybot) sur https://genu.cm/ia/.
+# Déclenché par olybot (repository_dispatch « genu-apk-release ») ou à la main (workflow_dispatch + version).
+# Secret requis : OLYBOT_RELEASE_TOKEN (jeton fine-grained, dépôt genu-co/olybot, Contents: Read-only).
+name: Publier l'APK Genu IA
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version X.Y.Z (sans -test) de la release genu-apk-X.Y.Z d'olybot"
+        required: true
+  repository_dispatch:
+    types: [genu-apk-release]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publier-apk
+  cancel-in-progress: false
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Valider la version
+        env:
+          VERSION: ${{ github.event.inputs.version || github.event.client_payload.version }}
+        run: |
+          # Seules les versions X.Y.Z strictes passent : pas de -test, pas de caractère inattendu.
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version refusée (attendu X.Y.Z sans suffixe) : '$VERSION'"; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Vérifier que la version est plus récente que celle en ligne
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          new = tuple(map(int, os.environ["VERSION"].split(".")))
+          try:
+              cur = json.load(open("ia/version.json"))["apk"]
+          except FileNotFoundError:
+              cur = "0.0.0"
+          old = tuple(map(int, cur.split(".")))
+          if new <= old:
+              sys.exit(f"::error::{os.environ['VERSION']} n'est pas plus récente que la version en ligne ({cur}) : rien n'est publié.")
+          print(f"{cur} -> {os.environ['VERSION']}")
+          PY
+
+      - name: Télécharger l'APK de la release
+        env:
+          GH_TOKEN: ${{ secrets.OLYBOT_RELEASE_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::error::Secret OLYBOT_RELEASE_TOKEN absent"; exit 1; fi
+          tag="genu-apk-$VERSION"
+          mkdir -p /tmp/dl
+          gh release download "$tag" -R genu-co/olybot -D /tmp/dl -p "genu-$VERSION.apk"
+          gh release download "$tag" -R genu-co/olybot -D /tmp/dl -p "genu-$VERSION.apk.sha256" || true
+          gh release view "$tag" -R genu-co/olybot --json body,isPrerelease,isDraft > /tmp/dl/release.json
+          test -s "/tmp/dl/genu-$VERSION.apk"
+
+      - name: Vérifier l'APK (release finale, empreinte, archive)
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, sys, zipfile
+          v = os.environ["VERSION"]; apk = f"/tmp/dl/genu-{v}.apk"
+          rel = json.load(open("/tmp/dl/release.json"))
+          if rel["isDraft"] or rel["isPrerelease"]:
+              sys.exit("::error::La release est un brouillon ou une pré-version : refusée.")
+          got = hashlib.sha256(open(apk, "rb").read()).hexdigest()
+          expected = None
+          p = apk + ".sha256"
+          if os.path.exists(p):
+              m = re.search(r"\b[0-9a-f]{64}\b", open(p).read().lower())
+              expected = m and m.group(0)
+          if not expected:
+              m = re.search(r"sha-?256\W+([0-9a-f]{64})", rel["body"] or "", re.I)
+              expected = m and m.group(1).lower()
+          if expected and expected != got:
+              sys.exit(f"::error::sha256 différent : attendu {expected}, obtenu {got}")
+          print("sha256", got, "(vérifié)" if expected else "(la release n'en donne pas : non vérifié)")
+          z = zipfile.ZipFile(apk)
+          if z.testzip() is not None or "AndroidManifest.xml" not in z.namelist() \
+                  or not any(n.startswith("META-INF/") and n.endswith((".RSA", ".DSA", ".EC", ".SF")) for n in z.namelist()):
+              sys.exit("::error::Archive invalide ou APK non signé (pas de signature META-INF).")
+          open("/tmp/dl/sha", "w").write(got)
+          PY
+
+      - name: Mettre à jour ia/ (APK, page, version.json)
+        run: |
+          python3 - <<'PY'
+          import json, os, re, shutil
+          v = os.environ["VERSION"]; src = f"/tmp/dl/genu-{v}.apk"
+          shutil.copy(src, f"ia/genu-{v}.apk")
+          mo = f"{os.path.getsize(src) / 1e6:.1f}".replace(".", ",")
+          url = f"https://genu.cm/ia/genu-{v}.apk"
+          html = open("ia/index.html", encoding="utf-8").read()
+          html, n1 = re.subn(r"https://genu\.cm/ia/genu-[0-9.]+\.apk", url, html)
+          html, n2 = re.subn(r"Version [0-9.]+ · [0-9,]+ Mo", f"Version {v} · {mo} Mo", html)
+          if n1 < 1 or n2 < 1:
+              raise SystemExit("::error::ia/index.html : lien ou mention de version introuvable, page inchangée.")
+          open("ia/index.html", "w", encoding="utf-8").write(html)
+          try:
+              old = json.load(open("ia/version.json"))
+          except FileNotFoundError:
+              old = {}
+          body = json.load(open("/tmp/dl/release.json"))["body"] or ""
+          lines = [l.strip() for l in body.splitlines() if l.strip() and not re.search(r"sha-?256", l, re.I)]
+          notes = " ".join(lines)[:300]
+          out = {"apk": v, "min": old.get("min", "0.1.0"), "url": url, "notes": notes, "sha256": open("/tmp/dl/sha").read()}
+          open("ia/version.json", "w", encoding="utf-8").write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
+          PY
+          git diff --stat
+
+      - name: Commit et push sur main
+        run: |
+          git config user.name "genu-apk-publisher"
+          git config user.email "actions@users.noreply.github.com"
+          git add ia/
+          git commit -m "Genū IA $VERSION : APK publié depuis la release genu-apk-$VERSION d'olybot"
+          git pull --rebase origin main
+          git push origin HEAD:main
