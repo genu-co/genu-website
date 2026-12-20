@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Genu Power</title>
+<style>body{font-family:system-ui,sans-serif;max-width:32rem;margin:12vh auto;padding:0 1.2rem;line-height:1.5;color:#222}a.b{display:inline-block;margin-top:1rem;padding:.8rem 1.2rem;background:#c0392b;color:#fff;border-radius:10px;text-decoration:none}small{color:#666}</style></head>
+<body>
+<h1>Genu Power</h1>
+<p>Version complète de Genu IA pour les utilisateurs avancés : toutes les fonctions, y compris la lecture des SMS Mobile Money. Android peut te prévenir à l’installation : c’est normal pour cette version.</p>
+<p id="s">Recherche de la dernière version…</p>
+<p><small><a href="/ia/">← Version standard</a></small></p>
+<script>
+// Stable URL: /ia/power. The publisher uploads ia/genu-power-<version>.apk, then writes <version> into ia/power/latest.txt.
+fetch('latest.txt',{cache:'no-store'}).then(r=>r.text()).then(t=>{
+  var v=t.trim(), s=document.getElementById('s');
+  if(!/^\d+\.\d+\.\d+/.test(v)){s.textContent='Version bientôt disponible.';return;}
+  var u='/ia/genu-power-'+v+'.apk';
+  s.innerHTML='<a class="b" href="'+u+'" download>Télécharger Genu Power '+v+'</a>';
+  location.href=u;
+}).catch(function(){document.getElementById('s').textContent='Version bientôt disponible.';});
+</script>
+</body></html>
