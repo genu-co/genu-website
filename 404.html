@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Genu</title>
+<script>
+  // genu.cm/q/XXXX: short help link, served by the app (genu-co/olybot#2124). q/ok.txt tells the app this redirect is live.
+  var m = location.pathname.match(/^\/q\/([0-9a-z]{4})\/?$/i);
+  if (m) location.replace("https://app.genu.cm/q/" + m[1].toUpperCase());
+</script>
+<body style="font:17px system-ui,sans-serif;text-align:center;padding:60px 20px;color:#111b21">
+<p><b>Page introuvable</b></p>
+<p><a href="/">Aller sur genu.cm</a></p>
